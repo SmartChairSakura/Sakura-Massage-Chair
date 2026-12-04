@@ -60,16 +60,24 @@ export async function POST(req: NextRequest) {
 
     const idempotencyKey = `TRX-${chairCode}-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
 
-    // Generate Standard EMVCo QRIS Payload & URL (Midtrans API or fallback for TJC HMI qr0 component)
+    // Generate Standard EMVCo QRIS Payload & URL (Midtrans API; mock fallback only allowed outside production)
     const fallbackEmvcoString = `00020101021226670016ID.CO.MIDTRANS.WWW0118936009143000000000021550000000000000050303360540${effectiveAmount}5802ID5910SMART_CHAIR6007JAKARTA63048F3A`;
     const mockQrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(fallbackEmvcoString)}`;
     let activeQrUrl = mockQrUrl;
     let qrString = fallbackEmvcoString;
 
+    const isProduction = process.env.MIDTRANS_IS_PRODUCTION === 'true';
     const serverKey = process.env.MIDTRANS_SERVER_KEY;
-    let midtransDebug: any = null;
+
+    if (isProduction && !serverKey) {
+      console.error('[API create-qris] CRITICAL: MIDTRANS_SERVER_KEY is missing while MIDTRANS_IS_PRODUCTION=true');
+      return NextResponse.json(
+        { success: false, error: 'Payment gateway not configured' },
+        { status: 503 }
+      );
+    }
+
     if (serverKey) {
-      const isProduction = process.env.MIDTRANS_IS_PRODUCTION === 'true';
       const midtransResult = await createMidtransQrisCharge(
         {
           orderId: idempotencyKey,
@@ -83,20 +91,20 @@ export async function POST(req: NextRequest) {
         activeQrUrl = midtransResult.qrUrl;
         qrString = midtransResult.qrString || fallbackEmvcoString;
         console.log(`[API create-qris] Dynamic QRIS successfully created via Midtrans (${isProduction ? 'PROD' : 'SANDBOX'}):`, idempotencyKey);
-      } else {
-        midtransDebug = {
-          success: false,
+      } else if (isProduction) {
+        console.error('[API create-qris] Midtrans production charge failed (fail-closed):', {
+          orderId: idempotencyKey,
           error: midtransResult.error,
-          serverKeyPrefix: serverKey.substring(0, 10),
-          isProduction,
-        };
-        console.warn('[API create-qris] Midtrans charge failed, falling back to mock:', midtransResult.error);
+        });
+        return NextResponse.json(
+          { success: false, error: 'Payment gateway temporarily unavailable. Please try again.' },
+          { status: 502 }
+        );
+      } else {
+        console.warn('[API create-qris] Midtrans sandbox charge failed, falling back to mock:', midtransResult.error);
       }
     } else {
-      midtransDebug = {
-        serverKeyFound: false,
-        envKeys: Object.keys(process.env).filter(k => k.includes('MIDTRANS')),
-      };
+      console.warn('[API create-qris] MIDTRANS_SERVER_KEY missing in non-production mode; using sandbox mock QRIS');
     }
 
     // Insert into master table: chair_slips
@@ -174,7 +182,6 @@ export async function POST(req: NextRequest) {
       duration_minutes: Number(durationMinutes),
       pulse_count: Number(pulseCount),
       transaction: resultTransaction,
-      midtrans_debug: midtransDebug,
     });
 
 

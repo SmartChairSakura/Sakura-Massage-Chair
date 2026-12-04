@@ -212,7 +212,7 @@ export interface WaterfallRowItem {
 
 /**
  * Builds the 5-step horizontal waterfall deduction model:
- * Gross Sales (100%) -> MDR Fee (-0.7%) -> Net Sales (99.3%) -> Platform Fee (-5%) -> Net Payout (94.3%)
+ * Gross Sales (100%) -> MDR Fee (-0.7%) -> Net Sales (99.3%) -> Platform Fee -> Net Payout
  */
 export function buildWaterfallRows(summary: WaterfallSummaryInput): WaterfallRowItem[] {
   const gross = Math.max(0, Number(summary.gross_sales || 0));
@@ -220,8 +220,8 @@ export function buildWaterfallRows(summary: WaterfallSummaryInput): WaterfallRow
   const netSales = Math.max(0, Number(summary.net_sales || 0));
   const platformFee = Math.max(0, Number(summary.system_share || 0));
   const ownerNet = Math.max(0, Number(summary.owner_net || 0));
-  const ownerPct = Number(summary.owner_share_pct ?? 95);
-  const systemPct = Number(summary.system_share_pct ?? 5);
+  const ownerPct = Number(summary.owner_share_pct ?? 97);
+  const systemPct = Number(summary.system_share_pct ?? 3);
 
   const rawRows: Array<Omit<WaterfallRowItem, 'leftPct' | 'widthPct' | 'pctOfGross'>> = [
     {

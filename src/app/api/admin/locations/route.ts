@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseServer } from '@/lib/supabase-server';
 import { getAdminSession } from '@/lib/auth-server';
 import { canAccessLocation, resolveScopedLocationId } from '@/lib/security';
+import { DEFAULT_OWNER_SHARE_PCT, DEFAULT_SYSTEM_SHARE_PCT } from '@/lib/revenue';
 
 // GET: List all active locations with aggregated chair count
 export async function GET(req: NextRequest) {
@@ -83,8 +84,29 @@ export async function POST(req: NextRequest) {
 
     const cleanCode = String(location_code || '').trim().toUpperCase();
     const cleanName = String(name || '').trim();
-    const ownerPct = Number(owner_share_pct ?? 95.0);
-    const systemPct = Number(system_share_pct ?? 5.0);
+    const isSuperAdmin = session.role === 'SUPER_ADMIN';
+    const hasCustomSharePayload =
+      owner_share_pct !== undefined ||
+      system_share_pct !== undefined ||
+      income_breakdown !== undefined;
+
+    if (!isSuperAdmin && hasCustomSharePayload) {
+      const reqOwner = owner_share_pct !== undefined ? Number(owner_share_pct) : DEFAULT_OWNER_SHARE_PCT;
+      const reqSystem = system_share_pct !== undefined ? Number(system_share_pct) : DEFAULT_SYSTEM_SHARE_PCT;
+      if (
+        Math.abs(reqOwner - DEFAULT_OWNER_SHARE_PCT) > 0.01 ||
+        Math.abs(reqSystem - DEFAULT_SYSTEM_SHARE_PCT) > 0.01 ||
+        income_breakdown !== undefined
+      ) {
+        return NextResponse.json(
+          { success: false, error: 'Forbidden. Only SUPER_ADMIN can customize revenue share percentages.' },
+          { status: 403 }
+        );
+      }
+    }
+
+    const ownerPct = isSuperAdmin ? Number(owner_share_pct ?? DEFAULT_OWNER_SHARE_PCT) : DEFAULT_OWNER_SHARE_PCT;
+    const systemPct = isSuperAdmin ? Number(system_share_pct ?? DEFAULT_SYSTEM_SHARE_PCT) : DEFAULT_SYSTEM_SHARE_PCT;
 
     if (!cleanCode || !cleanName) {
       return NextResponse.json(
@@ -100,6 +122,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const defaultBreakdown = [
+      { entity: 'OWNER', party_name: `Owner (${cleanName})`, percentage: ownerPct, is_default: true },
+      { entity: 'SYSTEM', party_name: 'Platform / System', percentage: systemPct, is_default: false },
+    ];
+
     const newLocationObj: any = {
       location_code: cleanCode,
       name: cleanName,
@@ -111,7 +138,9 @@ export async function POST(req: NextRequest) {
       pic_phone: String(pic_phone || '08123456789').trim(),
       owner_share_pct: ownerPct,
       system_share_pct: systemPct,
-      income_breakdown: Array.isArray(income_breakdown) ? income_breakdown : null,
+      income_breakdown: isSuperAdmin
+        ? (Array.isArray(income_breakdown) ? income_breakdown : defaultBreakdown)
+        : defaultBreakdown,
       status: 'active',
       updated_at: new Date().toISOString(),
       deleted_at: null,

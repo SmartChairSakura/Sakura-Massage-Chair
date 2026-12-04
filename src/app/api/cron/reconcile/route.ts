@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseServer } from '@/lib/supabase-server';
 import { checkMidtransTransactionStatus } from '@/lib/midtrans';
 import { verifyOptionalSecret } from '@/lib/security';
+import { resolveSlipSharePct, insertChairSlipPaymentIdempotent } from '@/lib/revenue';
 
 /**
  * GET /api/cron/reconcile
@@ -55,6 +56,10 @@ export async function GET(req: NextRequest) {
       id: s.id,
       orderId: s.chair_slip_number,
       chairId: s.chair_id,
+      chair_code: s.chair_code,
+      chair_id: s.chair_id,
+      location_id: s.location_id,
+      amount: Number(s.amount || 0),
       pulseCount: s.pulse_count,
     }));
 
@@ -66,13 +71,43 @@ export async function GET(req: NextRequest) {
         const result = await checkMidtransTransactionStatus(item.orderId, serverKey);
 
         if (result.success && result.data) {
-          const midtransStatus = result.data.transaction_status;
+          const midtransStatus = String(result.data.transaction_status || '').toLowerCase();
+          const fraudStatus = String(result.data.fraud_status || '').toLowerCase();
+          const isSettled =
+            midtransStatus === 'settlement' ||
+            (midtransStatus === 'capture' && (!fraudStatus || fraudStatus === 'accept'));
 
-          if (['settlement', 'capture'].includes(midtransStatus)) {
+          if (isSettled) {
+            const mtGross = Number(result.data.gross_amount || 0);
+            if (Math.round(mtGross) !== Math.round(item.amount)) {
+              console.error('[Cron Reconcile] gross_amount mismatch; skipping recovery:', {
+                orderId: item.orderId,
+                midtransGrossAmount: mtGross,
+                expectedAmount: item.amount,
+              });
+              continue;
+            }
+
             await supabaseServer
               .from('chair_slips')
               .update({ status: 'paid', session_start_at: nowIso, updated_at: nowIso })
-              .eq('id', item.id);
+              .eq('id', item.id)
+              .eq('status', 'pending');
+
+            try {
+              const { systemSharePct } = await resolveSlipSharePct(supabaseServer, item);
+              await insertChairSlipPaymentIdempotent(supabaseServer, {
+                slipId: item.id,
+                orderId: item.orderId,
+                grossAmount: item.amount,
+                systemSharePct,
+                paymentMethod: 'QRIS_MIDTRANS_CRON',
+                paymentStatus: midtransStatus,
+                createdAt: nowIso,
+              });
+            } catch (payErr: any) {
+              console.warn('[Cron Reconcile] chair_slip_payments insert note:', payErr?.message);
+            }
 
             // Broadcast pulse trigger to EDC Kiosk
             try {

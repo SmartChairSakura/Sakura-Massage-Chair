@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
       console.error('[Forgot Password] CRITICAL: SMTP_USER or SMTP_PASS is missing in environment variables!');
       return NextResponse.json({
         success: false,
-        error: 'Email service is not configured on this server. Please ensure SMTP_USER and SMTP_PASS are set in Vercel Environment Variables (Preview & Production).',
+        error: 'Email service is not configured on this server. Please ensure SMTP_USER and SMTP_PASS are set in server environment variables.',
       }, { status: 500 });
     }
 
@@ -61,11 +61,15 @@ export async function POST(req: NextRequest) {
     const expiresMs = Date.now() + 10 * 60 * 1000; // 10 minutes expiry
     const expiresIso = new Date(expiresMs).toISOString();
 
-    // 4. Send via Gmail SMTP with Port 465 SSL (Direct & Reliable on Serverless)
+    // 4. Send via configurable SMTP (defaults to Gmail Port 465 SSL)
+    const smtpHost = process.env.SMTP_HOST || 'smtp.gmail.com';
+    const smtpPort = Number(process.env.SMTP_PORT || 465);
+    const smtpSecure = process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : smtpPort === 465;
+
     const transporter = nodemailer.createTransport({
-      host: 'smtp.gmail.com',
-      port: 465,
-      secure: true,
+      host: smtpHost,
+      port: smtpPort,
+      secure: smtpSecure,
       auth: {
         user: smtpUser,
         pass: smtpPass,

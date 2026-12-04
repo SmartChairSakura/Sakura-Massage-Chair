@@ -55,13 +55,13 @@ const DEFAULT_BREAKDOWN_ITEMS: IncomeBreakdownItem[] = [
   {
     entity: 'OWNER',
     party_name: 'Venue Owner',
-    percentage: 95,
+    percentage: 97,
     is_default: true,
   },
   {
     entity: 'SYSTEM',
     party_name: 'Platform / System',
-    percentage: 5,
+    percentage: 3,
     is_default: false,
   },
 ];
@@ -119,6 +119,8 @@ function LocationSettingContent() {
   const [sortBy, setSortBy] = useState<'name' | 'fleet'>('name');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [isLoading, setIsLoading] = useState(true);
+  const [currentUserRole, setCurrentUserRole] = useState<string | null>(null);
+  const canEditRevenueShare = currentUserRole === 'SUPER_ADMIN';
 
   // Modal State for Add / Edit Location
   const [showModal, setShowModal] = useState(false);
@@ -181,6 +183,14 @@ function LocationSettingContent() {
 
   useEffect(() => {
     fetchLocations();
+    fetch('/api/admin/auth/me', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data?.success && data?.user?.role) {
+          setCurrentUserRole(String(data.user.role));
+        }
+      })
+      .catch(() => {});
   }, [fetchLocations]);
 
   // Focus first field when modal opens & handle Escape key
@@ -263,6 +273,7 @@ function LocationSettingContent() {
   };
 
   const handleAddBreakdownItem = () => {
+    if (!canEditRevenueShare) return;
     setIsFormDirty(true);
     const defaultRemaining = pctDiff > 0 ? pctDiff : 0;
     setIncomeBreakdown((prev) => [
@@ -277,6 +288,7 @@ function LocationSettingContent() {
   };
 
   const handleRemoveBreakdownItem = (index: number) => {
+    if (!canEditRevenueShare) return;
     if (incomeBreakdown.length <= 1) return;
     setIsFormDirty(true);
     const removed = incomeBreakdown[index];
@@ -290,7 +302,7 @@ function LocationSettingContent() {
   };
 
   const handleUndoRemoveRow = () => {
-    if (!removedRowBackup) return;
+    if (!canEditRevenueShare || !removedRowBackup) return;
     if (rowUndoTimerRef.current) clearTimeout(rowUndoTimerRef.current);
     setIncomeBreakdown((prev) => {
       const next = [...prev];
@@ -302,6 +314,7 @@ function LocationSettingContent() {
   };
 
   const handleAutoBalanceRemaining = () => {
+    if (!canEditRevenueShare) return;
     if (incomeBreakdown.length === 0 || Math.abs(pctDiff) < 0.01) return;
     setIsFormDirty(true);
     setIncomeBreakdown((prev) => {
@@ -318,6 +331,7 @@ function LocationSettingContent() {
     field: keyof IncomeBreakdownItem,
     val: any
   ) => {
+    if (!canEditRevenueShare) return;
     setIsFormDirty(true);
     setIncomeBreakdown((prev) => {
       const copy = [...prev];
@@ -360,8 +374,8 @@ function LocationSettingContent() {
     setLocPicName('');
     setLocPicPhone('');
     setIncomeBreakdown([
-      { entity: 'OWNER', party_name: 'Venue Owner', percentage: 95, is_default: true },
-      { entity: 'SYSTEM', party_name: 'Platform / System', percentage: 5, is_default: false },
+      { entity: 'OWNER', party_name: 'Venue Owner', percentage: 97, is_default: true },
+      { entity: 'SYSTEM', party_name: 'Platform / System', percentage: 3, is_default: false },
     ]);
     setRemovedRowBackup(null);
     setModalMsg('');
@@ -389,13 +403,13 @@ function LocationSettingContent() {
         {
           entity: 'OWNER',
           party_name: loc.name ? `Owner (${loc.name})` : 'Venue Owner',
-          percentage: loc.owner_share_pct || 95,
+          percentage: loc.owner_share_pct ?? 97,
           is_default: true,
         },
         {
           entity: 'SYSTEM',
           party_name: 'Platform / System',
-          percentage: loc.system_share_pct || 5,
+          percentage: loc.system_share_pct ?? 3,
           is_default: false,
         },
       ]);
@@ -439,7 +453,7 @@ function LocationSettingContent() {
             : item.party_name.trim() || 'Venue Owner',
       }));
 
-      const payload = {
+      const payload: Record<string, any> = {
         name: locName.trim(),
         location_code: locCode.trim().toUpperCase(),
         address: locAddress.trim(),
@@ -448,10 +462,13 @@ function LocationSettingContent() {
         city: locCity.trim(),
         pic_name: locPicName.trim() || 'Operational Team',
         pic_phone: locPicPhone.trim() || '-',
-        owner_share_pct: computedOwnerPct,
-        system_share_pct: computedSystemPct,
-        income_breakdown: normalizedBreakdown,
       };
+
+      if (canEditRevenueShare) {
+        payload.owner_share_pct = computedOwnerPct;
+        payload.system_share_pct = computedSystemPct;
+        payload.income_breakdown = normalizedBreakdown;
+      }
 
       let res;
       if (editingLocation) {
@@ -668,8 +685,8 @@ function LocationSettingContent() {
                   const totalChairs = Number(loc.chair_count || 0);
                   const onlineChairs = Number(loc.online_chair_count || 0);
                   const hasOfflineChairs = totalChairs > 0 && onlineChairs < totalChairs;
-                  const ownerPct = Number(loc.owner_share_pct ?? 95);
-                  const systemPct = Number(loc.system_share_pct ?? 5);
+                  const ownerPct = Number(loc.owner_share_pct ?? 97);
+                  const systemPct = Number(loc.system_share_pct ?? 3);
 
                   const breakdownTooltip =
                     loc.income_breakdown && loc.income_breakdown.length > 0
@@ -1033,7 +1050,15 @@ function LocationSettingContent() {
               <section className="space-y-4 pt-1">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border) pb-2">
                   <div>
-                    <h3 className="text-base font-semibold text-(--text)">Revenue share</h3>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-base font-semibold text-(--text)">Revenue share</h3>
+                      {!canEditRevenueShare && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-(--bg-subtle) border border-(--border) px-2 py-0.5 text-[11px] font-medium text-(--text-muted)">
+                          <Lock className="w-3 h-3" />
+                          <span>Super Admin only</span>
+                        </span>
+                      )}
+                    </div>
                     <p className="text-xs text-(--text-muted)">
                       Percentage changes apply to subsequent transactions.
                     </p>
@@ -1112,6 +1137,7 @@ function LocationSettingContent() {
                             <AppSelect
                               id={id}
                               zIndexClass="z-[90]"
+                              disabled={!canEditRevenueShare}
                               value={item.entity}
                               onValueChange={(val) =>
                                 handleUpdateBreakdownItem(index, 'entity', val as IncomeEntity)
@@ -1134,12 +1160,13 @@ function LocationSettingContent() {
                               <input
                                 id={id}
                                 type="text"
+                                disabled={!canEditRevenueShare}
                                 value={item.party_name}
                                 onChange={(e) =>
                                   handleUpdateBreakdownItem(index, 'party_name', e.target.value)
                                 }
                                 placeholder="e.g. PT Mitra Properti"
-                                className={inputCls}
+                                className={`${inputCls} disabled:bg-(--bg-subtle) disabled:text-(--text-muted) disabled:cursor-not-allowed`}
                               />
                             )
                           }
@@ -1155,6 +1182,7 @@ function LocationSettingContent() {
                                 step="0.1"
                                 min="0"
                                 max="100"
+                                disabled={!canEditRevenueShare}
                                 value={item.percentage}
                                 onChange={(e) =>
                                   handleUpdateBreakdownItem(
@@ -1163,7 +1191,7 @@ function LocationSettingContent() {
                                     parseFloat(e.target.value) || 0
                                   )
                                 }
-                                className={`${inputCls} pr-7 text-right tabular-nums font-medium`}
+                                className={`${inputCls} pr-7 text-right tabular-nums font-medium disabled:bg-(--bg-subtle) disabled:text-(--text-muted) disabled:cursor-not-allowed`}
                               />
                               <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-(--text-muted) pointer-events-none">
                                 %
@@ -1175,7 +1203,7 @@ function LocationSettingContent() {
                         <button
                           type="button"
                           onClick={() => handleRemoveBreakdownItem(index)}
-                          disabled={incomeBreakdown.length <= 1}
+                          disabled={!canEditRevenueShare || incomeBreakdown.length <= 1}
                           aria-label={`Remove ${item.party_name || item.entity} row`}
                           title="Remove party row"
                           className="w-10 h-10 grid place-items-center rounded-lg text-(--text-muted) hover:bg-(--error-bg) hover:text-(--error) disabled:opacity-40 disabled:pointer-events-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--focus-ring)"
@@ -1192,13 +1220,14 @@ function LocationSettingContent() {
                   <button
                     type="button"
                     onClick={handleAddBreakdownItem}
-                    className="h-9 px-3.5 bg-(--bg-subtle) hover:bg-(--brand-soft) border border-(--border) rounded-lg text-xs font-semibold text-(--brand) inline-flex items-center gap-1.5 transition-colors"
+                    disabled={!canEditRevenueShare}
+                    className="h-9 px-3.5 bg-(--bg-subtle) hover:bg-(--brand-soft) border border-(--border) rounded-lg text-xs font-semibold text-(--brand) inline-flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:pointer-events-none"
                   >
                     <Plus className="w-4 h-4" />
                     <span>Add party</span>
                   </button>
 
-                  {totalState !== 'ok' && (
+                  {totalState !== 'ok' && canEditRevenueShare && (
                     <button
                       type="button"
                       onClick={handleAutoBalanceRemaining}

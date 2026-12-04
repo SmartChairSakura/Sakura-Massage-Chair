@@ -1,0 +1,34 @@
+services:
+  sakura-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY}
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL}
+    container_name: sakura-kursi-pijat-web
+    restart: unless-stopped
+    env_file:
+      - .env.vps
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+      TZ: UTC
+      STRICT_ENV_CHECKS: "true"
+    ports:
+      - "127.0.0.1:3000:3000"
+    mem_limit: 1536m
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+# Notes for Self-Hosted Supabase on the same Hostinger KVM 2 host:
+# 1. If Next.js talks to self-hosted Kong internally over Docker network, attach `networks:`
+#    to the external `supabase_default` network and set SUPABASE_INTERNAL_URL=http://kong:8000
+#    while keeping NEXT_PUBLIC_SUPABASE_URL=https://db.yourdomain.com (so OTA .bin URLs stay public HTTPS).
+# 2. Terminate TLS via Nginx / Caddy / Traefik (or Coolify) forwarding HTTPS -> 127.0.0.1:3000.

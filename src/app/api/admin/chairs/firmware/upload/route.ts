@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseServer } from '@/lib/supabase-server';
+import { getPublicSupabaseUrl, supabaseServer } from '@/lib/supabase-server';
 import { getAdminSession } from '@/lib/auth-server';
 import { sanitizePostgrestValue } from '@/lib/security';
 import crypto from 'crypto';
@@ -142,6 +142,10 @@ export async function POST(req: NextRequest) {
         .getPublicUrl(filename);
 
       firmwareUrl = publicUrlData?.publicUrl || '';
+      const internalUrl = process.env.SUPABASE_INTERNAL_URL?.replace(/\/+$/, '');
+      if (firmwareUrl && internalUrl && firmwareUrl.startsWith(internalUrl)) {
+        firmwareUrl = `${getPublicSupabaseUrl()}${firmwareUrl.slice(internalUrl.length)}`;
+      }
     } catch (sErr: any) {
       console.error('[Firmware Upload] Storage exception:', sErr);
       return NextResponse.json(

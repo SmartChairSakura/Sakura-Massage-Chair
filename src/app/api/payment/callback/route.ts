@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseServer } from '@/lib/supabase-server';
 import { verifyMidtransSignature, MidtransNotificationPayload } from '@/lib/midtrans';
+import { resolveSlipSharePct, insertChairSlipPaymentIdempotent } from '@/lib/revenue';
 
 /**
  * POST /api/payment/callback
@@ -103,24 +104,17 @@ export async function POST(req: NextRequest) {
       const finalSlip = updatedSlip || existingSlip;
 
 
-      // STEP 5: Insert Payment Detail & Revenue Split Record into chair_slip_payments (Model 1: 95% Owner / 5% System on Net Gross after 0.7% MDR)
-      const mdrFee = Math.round(grossAmount * 0.007); // 0.7% QRIS MDR
-      const netGross = grossAmount - mdrFee;
-      const devShare = Math.round(netGross * 0.05); // 5% Revenue Share of Net
-      const ownerNet = netGross - devShare; // 95% Net Owner Payout
-
+      // STEP 5: Insert Payment Detail & Dynamic Revenue Split Record into chair_slip_payments
       try {
-        await supabaseServer.from('chair_slip_payments').insert({
-          chair_slip_id: finalSlip.id,
-          pg_ref_number: orderId,
-          amount: grossAmount,
-          sub_amount: grossAmount,
-          mdr_fee: mdrFee,
-          dev_share: devShare,
-          owner_net: ownerNet,
-          payment_method: 'QRIS_MIDTRANS',
-          payment_status: transactionStatus,
-          created_at: now,
+        const { systemSharePct } = await resolveSlipSharePct(supabaseServer, finalSlip);
+        await insertChairSlipPaymentIdempotent(supabaseServer, {
+          slipId: finalSlip.id,
+          orderId,
+          grossAmount,
+          systemSharePct,
+          paymentMethod: 'QRIS_MIDTRANS',
+          paymentStatus: transactionStatus,
+          createdAt: now,
         });
       } catch (insertErr: any) {
         console.warn('[Payment Webhook] Insert chair_slip_payments note:', insertErr?.message);

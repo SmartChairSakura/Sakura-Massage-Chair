@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseServer } from '@/lib/supabase-server';
 import { getAdminSession } from '@/lib/auth-server';
 import { canAccessLocation } from '@/lib/security';
+import { DEFAULT_OWNER_SHARE_PCT, DEFAULT_SYSTEM_SHARE_PCT } from '@/lib/revenue';
 
 // PATCH: Update location details or status
 export async function PATCH(
@@ -33,14 +34,26 @@ export async function PATCH(
     if (body.city !== undefined) updatePayload.city = String(body.city).trim();
     if (body.pic_name !== undefined) updatePayload.pic_name = String(body.pic_name).trim();
     if (body.pic_phone !== undefined) updatePayload.pic_phone = String(body.pic_phone).trim();
+    if (
+      session.role !== 'SUPER_ADMIN' &&
+      (body.owner_share_pct !== undefined ||
+        body.system_share_pct !== undefined ||
+        body.income_breakdown !== undefined)
+    ) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden. Only SUPER_ADMIN can modify revenue share percentages.' },
+        { status: 403 }
+      );
+    }
+
     if (body.income_breakdown !== undefined) updatePayload.income_breakdown = Array.isArray(body.income_breakdown) ? body.income_breakdown : null;
     if (body.notes !== undefined) updatePayload.notes = String(body.notes).trim();
     if (body.status !== undefined) updatePayload.status = body.status;
     if (body.deleted_at !== undefined) updatePayload.deleted_at = body.deleted_at;
 
     if (body.owner_share_pct !== undefined || body.system_share_pct !== undefined) {
-      const ownerPct = Number(body.owner_share_pct ?? 95.0);
-      const systemPct = Number(body.system_share_pct ?? 5.0);
+      const ownerPct = Number(body.owner_share_pct ?? DEFAULT_OWNER_SHARE_PCT);
+      const systemPct = Number(body.system_share_pct ?? DEFAULT_SYSTEM_SHARE_PCT);
       if (Math.abs(ownerPct + systemPct - 100) > 0.01) {
         return NextResponse.json(
           { success: false, error: 'Total revenue share must equal exactly 100%.' },

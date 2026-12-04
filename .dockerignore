@@ -1,0 +1,17 @@
+node_modules
+.next
+out
+.git
+.gitignore
+.env
+.env.local
+.env.*.local
+.env.vps
+*.log
+npm-debug.log*
+tjc_ui_assets
+tools
+smart_chair_esp32
+docs
+tests
+tsconfig.tsbuildinfo

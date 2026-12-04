@@ -30,6 +30,8 @@ interface TicketSummary {
   grossSales: number;
   netSales: number;
   netPayout: number;
+  ownerSharePct?: number;
+  systemSharePct?: number;
 }
 
 function formatWibCsvTimestamp(iso: string): string {
@@ -57,6 +59,8 @@ function TicketContent() {
     grossSales: 0,
     netSales: 0,
     netPayout: 0,
+    ownerSharePct: 97,
+    systemSharePct: 3,
   });
 
   // Streamlined Search Selector (All Fields, Ticket Number, Chair Code — no redundant customer phone)
@@ -238,7 +242,7 @@ function TicketContent() {
 
         const grossVal = Number(tx.gross_sales ?? tx.amount ?? 0);
         const mdrVal = Number(tx.mdr_fee ?? (isPaid ? Math.round(grossVal * 0.007) : 0));
-        const feeVal = Number(tx.platform_fee ?? (isPaid ? Math.round((grossVal - mdrVal) * 0.05) : 0));
+        const feeVal = Number(tx.platform_fee ?? (isPaid ? Math.round((grossVal - mdrVal) * 0.03) : 0));
         const payoutVal = Number(tx.net_payout ?? (isPaid ? (grossVal - mdrVal - feeVal) : 0));
         const cleanStatus = String(tx.status || '').toUpperCase().replace(/"/g, '""');
 
@@ -412,7 +416,7 @@ function TicketContent() {
           <div className="text-2xl font-bold text-[#0F6E56]">
             {formatRupiah(summary.netPayout)}
           </div>
-          <p className="text-[11px] text-gray-500 font-normal">95% Partner net settlement</p>
+          <p className="text-[11px] text-gray-500 font-normal">{summary.ownerSharePct ?? 97}% Partner net settlement</p>
         </div>
       </div>
 
@@ -533,7 +537,7 @@ function TicketContent() {
                   );
                   const grossAmt = Number(tx.gross_sales ?? tx.amount ?? 0);
                   const mdrAmt = Number(tx.mdr_fee ?? (isPaid ? Math.round(grossAmt * 0.007) : 0));
-                  const feeAmt = Number(tx.platform_fee ?? (isPaid ? Math.round((grossAmt - mdrAmt) * 0.05) : 0));
+                  const feeAmt = Number(tx.platform_fee ?? (isPaid ? Math.round((grossAmt - mdrAmt) * 0.03) : 0));
                   const payoutAmt = Number(tx.net_payout ?? (isPaid ? (grossAmt - mdrAmt - feeAmt) : 0));
 
                   return (

@@ -129,8 +129,8 @@ function DashboardContent() {
     total_tickets: 0,
     online_fleet: 0,
     total_fleet: 0,
-    owner_share_pct: 95.0,
-    system_share_pct: 5.0,
+    owner_share_pct: 97.0,
+    system_share_pct: 3.0,
     period_change_pct: null as number | null,
   });
   const [isLoading, setIsLoading] = useState(true);
@@ -185,8 +185,8 @@ function DashboardContent() {
           total_tickets: Number(s.total_tickets ?? s.totalTransactions ?? 0),
           online_fleet: Number(s.online_fleet ?? s.onlineCount ?? 0),
           total_fleet: Number(s.total_fleet ?? s.totalChairs ?? 0),
-          owner_share_pct: Number(s.owner_share_pct ?? s.ownerSharePct ?? 95.0),
-          system_share_pct: Number(s.system_share_pct ?? s.systemSharePct ?? 5.0),
+          owner_share_pct: Number(s.owner_share_pct ?? s.ownerSharePct ?? 97.0),
+          system_share_pct: Number(s.system_share_pct ?? s.systemSharePct ?? 3.0),
           period_change_pct: pChange !== null && pChange !== undefined ? Number(pChange) : null,
         });
       }

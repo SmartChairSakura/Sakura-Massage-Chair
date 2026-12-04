@@ -11,6 +11,12 @@ import {
   formatWibDayLabel,
   formatWibMonthLabel,
 } from '@/lib/date-utils';
+import {
+  calculateRevenueSplit,
+  DEFAULT_OWNER_SHARE_PCT,
+  DEFAULT_SYSTEM_SHARE_PCT,
+  normalizeShareSplit,
+} from '@/lib/revenue';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -51,9 +57,20 @@ export async function GET(req: NextRequest) {
     const locationList = locations || [];
     const selectedLocation = locationList.find((l: any) => l.id === filterLocationId);
 
-    // Dynamic revenue split percentages (default: 95% Owner / 5% System)
-    const ownerPct = selectedLocation ? Number(selectedLocation.owner_share_pct) : 95.0;
-    const systemPct = selectedLocation ? Number(selectedLocation.system_share_pct) : 5.0;
+    // Dynamic revenue split percentages (default: 97% Owner / 3% System)
+    const locShareMap = new Map<string, { ownerSharePct: number; systemSharePct: number }>();
+    const locNameShareMap = new Map<string, { ownerSharePct: number; systemSharePct: number }>();
+    locationList.forEach((l: any) => {
+      const split = normalizeShareSplit(l.system_share_pct, l.owner_share_pct);
+      locShareMap.set(String(l.id), split);
+      if (l.name) locNameShareMap.set(String(l.name), split);
+    });
+
+    const selectedSplit = selectedLocation
+      ? normalizeShareSplit(selectedLocation.system_share_pct, selectedLocation.owner_share_pct)
+      : { ownerSharePct: DEFAULT_OWNER_SHARE_PCT, systemSharePct: DEFAULT_SYSTEM_SHARE_PCT };
+    let ownerPct = selectedSplit.ownerSharePct;
+    let systemPct = selectedSplit.systemSharePct;
 
     // 2. Fetch registered active chairs
     let chairQuery = supabaseServer
@@ -115,6 +132,17 @@ export async function GET(req: NextRequest) {
     const { data: slips } = await slipQuery;
     const chairSlipsData = slips || [];
 
+    // Map chair code / numeric ID -> location share split for accurate per-location fallback
+    const chairShareMap = new Map<string, { ownerSharePct: number; systemSharePct: number }>();
+    safeChairs.forEach((c: any) => {
+      const split =
+        (c.location_id ? locShareMap.get(String(c.location_id)) : null) ||
+        (c.location_name ? locNameShareMap.get(String(c.location_name)) : null) ||
+        selectedSplit;
+      if (c.chair_code) chairShareMap.set(String(c.chair_code).toUpperCase(), split);
+      if (c.id !== undefined && c.id !== null) chairShareMap.set(String(c.id).toUpperCase(), split);
+    });
+
     // 4. Compute Financial Analytics Metrics by summing row-level values (Zero-Discrepancy)
     let grossRevenue = 0;
     let totalTransactions = 0;
@@ -135,9 +163,16 @@ export async function GET(req: NextRequest) {
           ? tx.chair_slip_payments[0]
           : null;
 
-        const rowMdr = payment?.mdr_fee != null ? Number(payment.mdr_fee) : Math.round(amt * 0.007);
+        const codeKey = String(tx.chair_code || tx.chair_id || '').toUpperCase();
+        const rowSplit =
+          (tx.location_id ? locShareMap.get(String(tx.location_id)) : null) ||
+          chairShareMap.get(codeKey) ||
+          selectedSplit;
+        const fallbackSplit = calculateRevenueSplit(amt, rowSplit.systemSharePct);
+
+        const rowMdr = payment?.mdr_fee != null ? Number(payment.mdr_fee) : fallbackSplit.mdrFee;
         const rowNetGross = amt - rowMdr;
-        const rowSystemShare = payment?.dev_share != null ? Number(payment.dev_share) : Math.round(rowNetGross * (systemPct / 100));
+        const rowSystemShare = payment?.dev_share != null ? Number(payment.dev_share) : Math.round(rowNetGross * (rowSplit.systemSharePct / 100));
         const rowOwnerNet = payment?.owner_net != null ? Number(payment.owner_net) : (rowNetGross - rowSystemShare);
 
         grossRevenue += amt;
@@ -166,6 +201,24 @@ export async function GET(req: NextRequest) {
     const netGross = totalNetGross;
     const ownerNet = totalOwnerNet;
     const systemNet = totalSystemNet;
+
+    // Derive effective owner/system percentages for All Locations view cleanly
+    if (!selectedLocation) {
+      if (netGross > 0) {
+        const effSys = +((systemNet / netGross) * 100).toFixed(1);
+        systemPct = effSys;
+        ownerPct = +(100 - effSys).toFixed(1);
+      } else if (locationList.length > 0) {
+        const firstSplit = normalizeShareSplit(locationList[0].system_share_pct, locationList[0].owner_share_pct);
+        const allUniform = locationList.every(
+          (l: any) => normalizeShareSplit(l.system_share_pct, l.owner_share_pct).systemSharePct === firstSplit.systemSharePct
+        );
+        if (allUniform) {
+          systemPct = firstSplit.systemSharePct;
+          ownerPct = firstSplit.ownerSharePct;
+        }
+      }
+    }
 
     // Adaptive Aggregation: Daily (<= 62 days) or Monthly (> 62 days)
     let granularity: 'daily' | 'monthly' = 'daily';

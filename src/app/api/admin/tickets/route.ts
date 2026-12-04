@@ -3,6 +3,12 @@ import { supabaseServer } from '@/lib/supabase-server';
 import { getAdminSession } from '@/lib/auth-server';
 import { resolveScopedLocationId, sanitizePostgrestValue } from '@/lib/security';
 import { getWibDateRange, mapStatusFilter } from '@/lib/date-utils';
+import {
+  calculateRevenueSplit,
+  DEFAULT_OWNER_SHARE_PCT,
+  DEFAULT_SYSTEM_SHARE_PCT,
+  normalizeShareSplit,
+} from '@/lib/revenue';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -167,24 +173,44 @@ export async function GET(req: NextRequest) {
     const totalCount = count || 0;
     const totalPages = Math.ceil(totalCount / limit);
 
-    // 4. Resolve location and chair metadata for clear display
+    // 4. Resolve location and chair metadata for clear display & per-location revenue split
     const [{ data: chairsList }, { data: locationsList }] = await Promise.all([
-      supabaseServer.from('chairs').select('chair_code, location_name, location_id'),
-      supabaseServer.from('locations').select('id, name, location_code'),
+      supabaseServer.from('chairs').select('id, chair_code, location_name, location_id'),
+      supabaseServer.from('locations').select('id, name, location_code, owner_share_pct, system_share_pct').is('deleted_at', null),
     ]);
 
-    const locMap = new Map<string, { name: string; code: string }>();
+    const locMap = new Map<string, { name: string; code: string; ownerSharePct: number; systemSharePct: number }>();
+    const locNameMap = new Map<string, { id: string; name: string; code: string; ownerSharePct: number; systemSharePct: number }>();
     (locationsList || []).forEach((l: any) => {
-      locMap.set(String(l.id), { name: l.name || '', code: l.location_code || '' });
+      const split = normalizeShareSplit(l.system_share_pct, l.owner_share_pct);
+      const entry = {
+        name: l.name || '',
+        code: l.location_code || '',
+        ownerSharePct: split.ownerSharePct,
+        systemSharePct: split.systemSharePct,
+      };
+      locMap.set(String(l.id), entry);
+      if (l.name) {
+        locNameMap.set(String(l.name), { id: String(l.id), ...entry });
+      }
     });
 
-    const chairMap = new Map<string, { locationName: string; locationCode: string }>();
+    const chairMap = new Map<string, { locationId: string | null; locationName: string; locationCode: string; systemSharePct: number; ownerSharePct: number }>();
     (chairsList || []).forEach((c: any) => {
-      const locInfo = locMap.get(String(c.location_id));
-      chairMap.set(String(c.chair_code || '').toUpperCase(), {
+      const locInfo = (c.location_id ? locMap.get(String(c.location_id)) : null) || (c.location_name ? locNameMap.get(String(c.location_name)) : null);
+      const chairEntry = {
+        locationId: c.location_id ? String(c.location_id) : null,
         locationName: locInfo?.name || c.location_name || '',
         locationCode: locInfo?.code || '',
-      });
+        systemSharePct: locInfo ? locInfo.systemSharePct : DEFAULT_SYSTEM_SHARE_PCT,
+        ownerSharePct: locInfo ? locInfo.ownerSharePct : DEFAULT_OWNER_SHARE_PCT,
+      };
+      if (c.chair_code) {
+        chairMap.set(String(c.chair_code).toUpperCase(), chairEntry);
+      }
+      if (c.id !== undefined && c.id !== null) {
+        chairMap.set(String(c.id).toUpperCase(), chairEntry);
+      }
     });
 
     const enrichedTickets = (tickets || []).map((tx: any) => {
@@ -194,6 +220,7 @@ export async function GET(req: NextRequest) {
 
       const locationName = locFromChair?.locationName || locFromSlip?.name || tx.location_name || 'Grand Indonesia';
       const locationCode = locFromChair?.locationCode || locFromSlip?.code || tx.location_code || 'GI-01';
+      const rowSystemSharePct = locFromSlip?.systemSharePct ?? locFromChair?.systemSharePct ?? DEFAULT_SYSTEM_SHARE_PCT;
 
       const isPaid = ['done', 'completed', 'paid', 'ongoing', 'session_inprocess'].includes(String(tx.status || '').toLowerCase());
       const grossSales = Number(tx.amount || 0);
@@ -202,9 +229,10 @@ export async function GET(req: NextRequest) {
         ? tx.chair_slip_payments[0]
         : null;
 
-      const mdrFee = isPaid ? (payment?.mdr_fee != null ? Number(payment.mdr_fee) : Math.round(grossSales * 0.007)) : 0;
+      const fallbackSplit = isPaid ? calculateRevenueSplit(grossSales, rowSystemSharePct) : null;
+      const mdrFee = isPaid ? (payment?.mdr_fee != null ? Number(payment.mdr_fee) : fallbackSplit!.mdrFee) : 0;
       const netGross = isPaid ? (grossSales - mdrFee) : 0;
-      const platformFee = isPaid ? (payment?.dev_share != null ? Number(payment.dev_share) : Math.round(netGross * 0.05)) : 0;
+      const platformFee = isPaid ? (payment?.dev_share != null ? Number(payment.dev_share) : Math.round(netGross * (rowSystemSharePct / 100))) : 0;
       const netPayout = isPaid ? (payment?.owner_net != null ? Number(payment.owner_net) : (grossSales - mdrFee - platformFee)) : 0;
       const paymentStatus = payment?.payment_status || (isPaid ? 'SETTLEMENT' : String(tx.status || 'PENDING').toUpperCase());
       const pgRefNumber = payment?.pg_ref_number || tx.chair_slip_number || tx.id;
@@ -225,7 +253,7 @@ export async function GET(req: NextRequest) {
     // 5. Compute accurate KPI summary metrics across ALL matching tickets by summing row-level values (Zero-Discrepancy)
     const summaryBaseQuery = supabaseServer
       .from('chair_slips')
-      .select('amount, status, chair_slip_payments(mdr_fee, dev_share, owner_net)');
+      .select('amount, status, location_id, chair_code, chair_id, chair_slip_payments(mdr_fee, dev_share, owner_net)');
     const summaryQuery = applyTicketFilters(summaryBaseQuery, filterParams);
 
     const { data: allMatching } = await summaryQuery;
@@ -245,9 +273,15 @@ export async function GET(req: NextRequest) {
           ? t.chair_slip_payments[0]
           : null;
 
-        const rowMdr = payment?.mdr_fee != null ? Number(payment.mdr_fee) : Math.round(gross * 0.007);
+        const codeKey = String(t.chair_code || t.chair_id || '').toUpperCase();
+        const locFromSlip = t.location_id ? locMap.get(String(t.location_id)) : null;
+        const locFromChair = chairMap.get(codeKey);
+        const rowSystemSharePct = locFromSlip?.systemSharePct ?? locFromChair?.systemSharePct ?? DEFAULT_SYSTEM_SHARE_PCT;
+        const fallbackSplit = calculateRevenueSplit(gross, rowSystemSharePct);
+
+        const rowMdr = payment?.mdr_fee != null ? Number(payment.mdr_fee) : fallbackSplit.mdrFee;
         const rowNetGross = gross - rowMdr;
-        const rowPlatformFee = payment?.dev_share != null ? Number(payment.dev_share) : Math.round(rowNetGross * 0.05);
+        const rowPlatformFee = payment?.dev_share != null ? Number(payment.dev_share) : Math.round(rowNetGross * (rowSystemSharePct / 100));
         const rowNetPayout = payment?.owner_net != null ? Number(payment.owner_net) : (rowNetGross - rowPlatformFee);
 
         totalGrossSales += gross;
@@ -258,6 +292,25 @@ export async function GET(req: NextRequest) {
         totalNetPayout += rowNetPayout;
       }
     });
+
+    let summaryOwnerSharePct = DEFAULT_OWNER_SHARE_PCT;
+    let summarySystemSharePct = DEFAULT_SYSTEM_SHARE_PCT;
+    if (locationId && locationId !== 'ALL' && locMap.has(String(locationId))) {
+      const selectedLocSplit = locMap.get(String(locationId))!;
+      summaryOwnerSharePct = selectedLocSplit.ownerSharePct;
+      summarySystemSharePct = selectedLocSplit.systemSharePct;
+    } else if (totalNetSales > 0) {
+      const effectiveSys = +((totalPlatformFee / totalNetSales) * 100).toFixed(1);
+      summarySystemSharePct = effectiveSys;
+      summaryOwnerSharePct = +(100 - effectiveSys).toFixed(1);
+    } else if (locMap.size > 0) {
+      const first = Array.from(locMap.values())[0];
+      const allSame = Array.from(locMap.values()).every((l) => l.systemSharePct === first.systemSharePct);
+      if (allSame) {
+        summaryOwnerSharePct = first.ownerSharePct;
+        summarySystemSharePct = first.systemSharePct;
+      }
+    }
 
     return NextResponse.json(
       {
@@ -271,6 +324,8 @@ export async function GET(req: NextRequest) {
           netSales: totalNetSales,
           platformFee: totalPlatformFee,
           netPayout: totalNetPayout,
+          ownerSharePct: summaryOwnerSharePct,
+          systemSharePct: summarySystemSharePct,
         },
         pagination: {
           total: totalCount,

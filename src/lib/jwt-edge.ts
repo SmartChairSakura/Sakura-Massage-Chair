@@ -14,9 +14,12 @@ export interface AdminSessionPayload {
 export const AUTH_COOKIE_NAME = 'sakura_admin_session';
 
 // Secret key for signing JWT tokens in Edge environment
-// TODO(post-demo): remove the literal fallback once JWT_SECRET is set in Vercel.
+// TODO(post-demo): remove the literal fallback once JWT_SECRET is set in production env.
+if (process.env.STRICT_ENV_CHECKS === 'true' && !process.env.JWT_SECRET) {
+  throw new Error('[SECURITY] JWT_SECRET is required when STRICT_ENV_CHECKS=true.');
+}
 if (!process.env.JWT_SECRET && process.env.NODE_ENV === 'production') {
-  console.error('[SECURITY] JWT_SECRET is not set in production; using insecure fallback secret. Set JWT_SECRET in Vercel env.');
+  console.error('[SECURITY] JWT_SECRET is not set in production; using insecure fallback secret. Set JWT_SECRET in server environment variables.');
 }
 const JWT_SECRET_STRING = process.env.JWT_SECRET || 'sakura_zen_backoffice_jwt_secret_key_2026_production_secure_795465';
 const JWT_SECRET_KEY = new TextEncoder().encode(JWT_SECRET_STRING);
